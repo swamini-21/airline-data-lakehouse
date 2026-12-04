@@ -22,6 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: databricks/setup-cli@main
+	with:
+          version: 1.30.0
       - name: Validate bundle
         run: databricks bundle validate
       - name: Deploy bundle
