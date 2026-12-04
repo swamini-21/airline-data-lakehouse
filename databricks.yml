@@ -2,6 +2,23 @@ bundle:
   name: aviation-performance
 
 resources:
-  genie_spaces:
-    airline_flight_performance:
-      file_path: genie/airline_flight_performance.geniespace.json
+  #genie_spaces:
+   # airline_flight_performance:
+    #  file_path: genie/airline_flight_performance.geniespace.json
+
+  pipelines:
+    airline_lakehouse_v2:
+      name: airline_lakehouse_v2
+      catalog: airline_analytics
+      schema: bronze_v2
+      serverless: true
+      channel: CURRENT
+      continuous: false
+      development: false
+      root_path: ./pipelines/airline_lakehouse_v2
+      libraries:
+        - glob:
+            include: ./pipelines/airline_lakehouse_v2/transformations/**
+      environment:
+        dependencies:
+          - holidays

@@ -1,7 +1,5 @@
 # TODO (next full refresh): use keys=["flight_date", "flight_key"]; see docs/performance_log.md #3
 
-import sys
-sys.path.append("/Workspace/Users/ssontakke087@gmail.com/aviation-performance/pipelines/airline_lakehouse_v2")
 from pyspark import pipelines as dp
 from pyspark.sql import functions as F
 
