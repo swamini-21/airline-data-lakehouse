@@ -1,146 +1,145 @@
-# Airline On-Time Performance Analytics
+# Airline On-Time Performance Lakehouse
 
-An end-to-end data engineering project on Databricks, built to demonstrate
-medallion architecture (Bronze → Silver → Gold), Unity Catalog, Delta Lake,
-and AI/BI fundamentals - using U.S. domestic flight on-time performance data
-from 2004 through June 2026.
+An end-to-end Databricks lakehouse on **148.5M U.S. domestic flights (2004 to Sep 2026)**. Raw files are loaded incrementally into a Lakeflow Declarative Pipeline (Bronze, Silver, Gold) with automated data-quality gates. Results are served through governed views to an AI/BI dashboard and a Genie natural-language agent. A file-triggered Lakeflow Job runs the pipeline, and the whole setup is deployed as code from GitHub Actions.
 
-Design rationale, data quality findings, and known limitations for every
-phase are documented separately in
-[`docs/design_decisions.md`](docs/design_decisions.md).
+Built on **Databricks Free Edition** (serverless only). Design rationale and data-quality findings for each phase are in [`docs/design_decisions.md`](docs/design_decisions.md).
 
-## Why this project
+![Architecture](docs/Images/architecture_v2.svg)
 
-Built as a portfolio project while transitioning from a Data Analyst
-background (Power BI, Azure Data Factory, T-SQL) toward Data Engineering,
-using tools directly relevant to current Databricks-based roles: Unity
-Catalog, Delta Lake, serverless SQL Warehouses, PySpark/Spark SQL, AI/BI
-dashboards, and a Genie natural-language query agent.
+## Highlights
 
-## Tech stack
+| Area | What was built | Evidence |
+|---|---|---|
+| Incremental ingestion | Auto Loader reads only new monthly files, with schema evolution and a `_rescued_data` safety column | One new month: **19s** vs **9m 16s** for the full 210-file load (table processing time) |
+| Data quality | 6 hard checks drop and quarantine bad rows, 8 soft checks are counted; the run **fails** if any source file's quarantine rate exceeds **0.5%** | Failure tested by temporarily lowering the limit ([screenshot](docs/Images/dq_threshold_fail_test.png)) |
+| Deduplication | Silver is upserted with **AUTO CDC** on `flight_key`, so re-uploaded files update rows instead of duplicating them | Silver v2 matched the v1 notebook build row for row (146,715,805) before new months were added |
+| Gold | Materialized views; the fact table and aggregates refresh **incrementally** | Reconciliation and integrity checks fail the run on any mismatch |
+| Governance | Row filter (partners see only their airline) and column mask (`tail_number` shown as `****`) | Partner test: 1 carrier visible, 0 unmasked tail numbers ([details](docs/governance.md)) |
+| Orchestration | Lakeflow Job with a **file arrival trigger** and failure email | File uploaded 8:49 pm, run started 8:52 pm with no manual action |
+| CI/CD | Pipeline and job defined in a Declarative Automation Bundle and deployed by GitHub Actions | Existing resources bound to the bundle, so deploys update in place (0 created, 0 deleted) |
 
-- **Platform:** Databricks Free Edition (Unity Catalog, serverless compute only)
-- **Languages:** PySpark, Spark SQL
-- **Storage:** Delta Lake tables, Unity Catalog Volumes
-- **BI / NL querying:** AI/BI Dashboards, Genie Agent
-- **Version control:** GitHub, via Databricks Git folders
-- **Tooling:** Databricks CLI (bulk file upload to Volumes)
-
-## Architecture
-
-![Airline lakehouse architecture](docs/Images/airline_lakehouse_architecture.png)
-
-```
-airline_analytics (catalog)
-├── bronze
-│ ├── flights_historical (2004-2008, Databricks built-in dataset)
-│ ├── flights_recent (2009-2026, BTS TranStats)
-│ └── landing (volume) (raw CSV landing zone for manual uploads)
-├── silver
-│ ├── flights (146,715,805 rows, conformed 2004-2026)
-│ └── flights_quarantine (hard-failure rejects - empty by design)
-└── gold
-│ ├── fct_flights (146,715,805 rows, flight grain)
-│ ├── dim_date (8,401 rows)
-│ ├── dim_carrier (29 rows, time-bounded)
-│ ├── dim_airport (426 rows, role-playing dimension)
-│ ├── agg_daily_carrier_route_performance (52,154,788 rows)
-│ ├── agg_monthly_carrier_performance (4,421 rows)
-│ └── mv_carrier_route_performance (Unity Catalog Metric View)
-```
-
-Two Bronze tables are kept deliberately separate, one per source, rather
-than merged on ingestion - see `docs/design_decisions.md` for why.
+All measurements are in [`docs/performance_log.md`](docs/performance_log.md).
 
 ## Data sources
 
-| Source | Table | Coverage | Rows | Columns |
-|---|---|---|---|---|
-| Databricks built-in (`/databricks-datasets/airlines`) | `bronze.flights_historical` | 2004-2008 | 35,874,667 | 31 + 3 metadata |
-| BTS TranStats - Reporting Carrier On-Time Performance | `bronze.flights_recent` | 2009-2026 | 110,841,156 | 109 + 3 metadata |
+| Source | Coverage | Lands in | Rows |
+|---|---|---|---|
+| Databricks built-in dataset (`/databricks-datasets/airlines`) | 2004 to 2008 | `bronze.flights_historical` (one-time load) | 35,874,667 |
+| BTS TranStats, Reporting Carrier On-Time Performance | 2009 to Sep 2026 | `bronze_v2.flights_recent` (Auto Loader) | 112,651,781 |
 
-Full column-level documentation, including the confirmed mapping between the
-two schemas, lives in [`docs/bronze_data_dictionary.md`](docs/bronze_data_dictionary.md).
-The conformed Silver schema, including the mapping from both sources and all
-data quality reason codes, is documented in
-[`docs/silver_data_dictionary.md`](docs/silver_data_dictionary.md). Gold
-tables and Metric View measures are documented in
-[`docs/gold_data_dictionary.md`](docs/gold_data_dictionary.md).
+BTS has no public API for this data, so monthly files are downloaded locally (`scripts/download_bts_ontime.py`) and uploaded to the `bronze.landing` volume with the Databricks CLI. The upload is what triggers the pipeline.
 
-Recent data (2009+) has no public API and is bulk-downloaded locally, then
-uploaded to a Unity Catalog Volume (`airline_analytics.bronze.landing`) via
-the Databricks CLI - see `docs/design_decisions.md` for why this is a manual
-step rather than a direct notebook download.
+Column-level documentation: [Bronze](docs/bronze_data_dictionary.md) · [Silver](docs/silver_data_dictionary.md) · [Gold](docs/gold_data_dictionary.md)
 
-## AI/BI Dashboards
+## How the pipeline works
 
-Three published dashboard pages, built on `gold.mv_carrier_route_performance`:
+**Bronze.** `bronze_v2.flights_recent` is a streaming table fed by Auto Loader. A checkpoint records which files have been read, so each run processes only new files. New columns in future BTS files are added automatically (`addNewColumns`), and values that don't fit the expected type are kept in `_rescued_data` rather than dropped. The historical source is a static 2004 to 2008 table, loaded once.
 
-1. **On-Time Performance Overview** - KPI counters, monthly on-time trend,
-   cancellation rate trend, delay-cause breakdown, on-time % heatmap by
-   month × year.
-2. **Carrier Comparison** - ranked bar charts, flight-volume-vs-on-time-%
-   scatter, sortable carrier stats table.
-3. **Route Analysis** - busiest routes, best/worst on-time routes,
-   distance-vs-delay scatter, sortable route stats table.
+**Silver.** Both sources are conformed to one schema by a shared helper module (`pipelines/airline_lakehouse_v2/utilities/silver_helpers.py`). Each data-quality check is defined once, as SQL, and drives three things: the pipeline expectations, the quarantine reason codes, and the `_dq_warnings` array kept on every row.
+- **Hard checks** (missing date, carrier, route or scheduled departure, origin equals destination, invalid distance): rows are dropped from Silver and written to `silver_v2.flights_quarantine` with reason codes.
+- **Soft checks** (for example air time longer than elapsed time, or implausible delays): rows stay in Silver and are flagged.
+- **Quarantine-rate alarm:** a check table fails the run if any single source file has more than 0.5% of its rows quarantined. The rate is checked per file, because a fully broken month is only about 0.4% of the whole table and would never trip a table-wide limit.
+- **AUTO CDC** upserts valid rows into `silver_v2.flights` by `flight_key`, keeping the latest ingestion.
 
-![AI/BI dashboard: On-Time Performance Overview](docs/Images/Dashboard.png)
+**Gold.** Materialized views: `fct_flights`, `dim_date` (with U.S. federal holidays, through 2030), `dim_carrier` (time-bounded, because the code `OH` was used by two different airlines), `dim_airport`, and daily and monthly aggregates. Three check tables fail the run if the fact table and aggregates don't reconcile with Silver, if any flight doesn't match exactly one carrier or a known airport, or if an airport code is duplicated.
 
-## Genie Agent
+**Serving and governance.** Dashboards, the Metric View and Genie read from `gold_serving` views, not from the pipeline tables. The views apply a row filter and a column mask, driven by an access table (`governance.user_access`, deny by default). Native filters attached directly to pipeline tables were tested too, but they also filtered the pipeline's own reads, so filtering is applied at the serving layer instead ([why](docs/governance.md)).
 
-A Genie Agent ("Airline Flight Performance") grounded in `gold.fct_flights`
-and its three dimension tables answers natural-language questions across
-carrier performance, route analysis, delay causes, and time trends -
-matching the scope of the AI/BI dashboards above. Design decisions, tested
-question patterns, and known behavioral limitations are documented in
-`docs/design_decisions.md`.
+## Dashboard and Genie
 
-![Genie agent answering a natural-language question](docs/Images/Genie.png)
+**AI/BI dashboard** (3 pages, built on the Metric View `gold_serving.mv_carrier_route_performance`):
+1. **On-Time Performance Overview:** KPI counters, monthly on-time and cancellation trends, delay causes, month by year heatmap.
+2. **Carrier Comparison:** ranked carriers, volume vs on-time scatter, carrier stats table.
+3. **Route Analysis:** busiest, best and worst on-time routes, distance vs delay, route stats table.
+
+The dashboard runs with each viewer's own permissions, so the governance rules apply to it. Below, the same dashboard viewed as a Southwest partner: the carrier filter offers only Southwest Airlines.
+
+![Dashboard](docs/Images/Dashboard.png)
+![Dashboard as a partner](docs/Images/dashboard_partner_view.png)
+
+**Genie space** ("Airline Flight Performance"): natural-language questions over `gold_serving.fct_flights` and its dimensions, with curated column descriptions, synonyms, instructions and 10 example queries. Its configuration is kept in Git (`genie/`) and applied with `databricks genie update-space`. `scripts/update_genie_space.py` is the one-time script that migrated it to `gold_serving`.
+
+![Genie](docs/Images/Genie.png)
 
 ## Key findings
 
-**Data quality issues caught and fixed**
-- **10x duplication in the historical source:** per-year counts (71M) didn't match real US flight volume (~7M). Deduplicated on business key: 358.7M → 35.9M rows.
-- **Air-time defects, 2004–2006:** JetBlue and Hawaiian records had uncorrected time-zone offsets that only showed up on eastbound legs. A second rule comparing air time with implied air time caught both directions, doubling the rows flagged for 2005.
-- **Airline code reuse:** `OH` belonged to two different airlines (Comair, then PSA after 7 dormant years). `dim_carrier` is time-bounded so history isn't misattributed.
+**Data-quality issues caught**
+- **10x duplication in the historical source:** per-year counts of about 71M were far above the real volume of about 7M. Deduplicating on the business key reduced 358.7M rows to 35.9M.
+- **Air-time defects, 2004 to 2006:** JetBlue and Hawaiian records had uncorrected time-zone offsets. A rule comparing reported air time with elapsed time minus taxi time caught them.
+- **Airline code reuse:** `OH` belonged to Comair through 2010 and to PSA Airlines from 2018. The time-bounded `dim_carrier` attributes each flight to the right airline.
+- **Hard failures are rare:** 1 row in 148.5M fails a hard check (Southwest flight 935, 2012-07-12, missing scheduled departure). The real defects surfaced in the soft-warning tier.
 
 **What the data shows**
-- **The 2018 jump in flight counts came from a reporting change, not more traffic:** a DOT rule change added 6 carriers and ~40 airports, so volume jumps 27% while delay rates barely move. Counts aren't comparable across 2018; rates are.
-- **2020 was the only year planes arrived early on average:** cancellations hit 5.99%, more than 3x any other year, and average arrival delay was −4.99 minutes as volume fell 35%.
-- **Zero hard failures across 146.7M rows:** every real defect surfaced through the soft-warning data quality tier, which validates the two-tier design.
+- **2018 volume jump:** a 27% rise in flight counts came from a DOT reporting change (6 carriers and about 40 airports added), not from more traffic. Rates are comparable across 2018; counts are not.
+- **2020:** the only year with early arrivals on average (−4.99 minutes), and cancellations of 5.99%, more than 3x any other year, as volume fell 35%.
 
-## Roadmap
+## Performance work
 
-- [x] **Phase 1 - Bronze:** ingestion for both sources, verified and deduplicated
-- [x] **Phase 2 - Silver:** schema conformance, unified 146.7M-row table, two-tier data quality
-- [x] **Phase 3 - Gold:** star schema + aggregate tables, dashboard- and Genie-ready
-- [x] **Phase 4 - AI/BI Dashboards:** On-Time Overview, Carrier Comparison, and Route Analysis pages on a Unity Catalog Metric View
-- [x] **Phase 5 - Genie:** natural-language querying over the Gold layer
-- [ ] Extend toward a fuller DE stack (Airflow orchestration, dbt transformations) as a stretch goal
+- **Incremental loading:** one new month runs in 19s at the Bronze table versus 9m 16s for a full reload. A full end-to-end incremental run (Bronze to Gold plus all checks) takes 3m 33s.
+- **Finding the real bottleneck:** the Tables view showed Silver at 1m 56s, but most of that was waiting for Bronze. The actual AUTO CDC query took 39.6s, and its query profile showed a scan of the full 147M-row Silver table (4.74 GB) to check for existing keys.
+- **MERGE file-pruning experiment:** on identical shallow clones, adding `flight_date` to the match condition cut warm scan time from 4.3s to 1.3 to 1.8s. The first, cold run would have overstated the gain (13.7s), which is why warm runs were compared.
+
+Details and raw numbers: [`docs/performance_log.md`](docs/performance_log.md).
+
+## How to run it
+
+Prerequisites: a Databricks workspace with Unity Catalog, the Databricks CLI (1.30.0) authenticated to it, and Python for the helper scripts.
+
+1. **Schemas:** run `notebooks/00_setup_v2` (creates `bronze_v2`, `silver_v2`, `gold_v2`).
+2. **Historical data (one time):** create the `bronze` schema and the `bronze.landing` volume, then run the **historical** cells of `notebooks/archive_v1/01_bronze_ingestion` to build `bronze.flights_historical`. Skip its BTS cells, which build the retired v1 table. See Known limitations.
+3. **BTS files:** download months with `scripts/download_bts_ontime.py`, unzip them, and upload the CSVs:
+   `databricks fs cp <file>.csv dbfs:/Volumes/airline_analytics/bronze/landing/`
+4. **Pipeline and job:** `databricks bundle deploy` from the repo root, then run the pipeline once (later runs are triggered by new files).
+5. **Governance and semantic layer:** run `notebooks/08_governance` (access table, functions, `gold_serving` views), then `notebooks/06_metric_view`.
+6. **Dashboard and Genie:** the dashboard is a file in the Git folder (`dashboard/`). Apply the Genie configuration in `genie/` with `databricks genie update-space <space_id> --serialized-space ...`.
+
+CI/CD: pushing changes to `databricks.yml`, `pipelines/` or the workflow file on `main` runs `.github/workflows/deploy.yml`, which validates and deploys the bundle. It needs two repository secrets: `DATABRICKS_HOST` and `DATABRICKS_TOKEN`.
+
+## Known limitations and future work
+
+- **Historical Bronze is loaded outside the pipeline.** It's static 2004 to 2008 data, loaded once by an archived notebook, so the project can't yet be rebuilt from the bundle alone. Planned: move it into the pipeline as a streaming table that loads once.
+- **AUTO CDC key change planned:** switch the Silver keys to `["flight_date", "flight_key"]` so the upsert can skip files outside the new data's dates. Deferred because changing keys forces a full refresh; it will be done together with the item above and measured against the 39.6s / 4.74 GB baseline.
+- **Personal access token in CI/CD:** Free Edition has no service principals. The token expires after 90 days and is stored only as a GitHub secret.
+- **Governance tested with one user:** the partner role was tested by switching the owner's own role in the access table. Intended production grants are documented in [`docs/governance.md`](docs/governance.md).
+- **Dashboard and Genie are outside the bundle:** binding them would recreate them under the bundle's folder with new IDs.
+- **Fixed ranking prior:** `on_time_arr_score` uses a prior of 0.8009, the 2004 to Jun 2026 average on-time rate. With newer months the average is 0.8001, so the prior is very slightly out of date.
+- **Cosmetic deploy drift:** every deploy reports the job and pipeline as "changed" because of the workspace `parent_path` field; no settings actually change.
+
+## How this project evolved
+
+| | v1 (notebooks) | v2 (current) |
+|---|---|---|
+| Ingestion | Batch reads with `inferSchema` | Auto Loader, incremental, schema evolution |
+| Data quality | Notebook checks, manual reconciliation | Pipeline expectations, quarantine, run-failing checks |
+| Deduplication | `row_number()` per year | AUTO CDC upsert |
+| Gold | Overwrite in 3-year batches | Incremental materialized views |
+| Access | Everyone sees everything | Row filter and column mask on governed views |
+| Running it | Manual notebook runs | File-triggered job, bundle, GitHub Actions |
+
+The v1 architecture is kept for reference: [architecture_v1.png](docs/Images/architecture_v1.png). The v1 notebooks are in `notebooks/archive_v1/`.
+
+## Tech stack
+
+Databricks Free Edition (serverless) · Unity Catalog · Delta Lake · Lakeflow Declarative Pipelines (Auto Loader, expectations, AUTO CDC, materialized views) · Lakeflow Jobs · Declarative Automation Bundles · GitHub Actions · PySpark and Spark SQL · Unity Catalog Metric Views · AI/BI Dashboards · Genie · Databricks CLI
 
 ## Repository structure
-```
-aviation-performance/
-├── README.md
-├── .gitignore
-├── databricks.yml
-├── notebooks/
-│   ├── 01_bronze_ingestion.ipynb
-│   ├── 02_silver_profiling.ipynb
-│   ├── 03_silver_flights.ipynb
-│   ├── 04_silver_dq_investigation.ipynb
-│   ├── 05_gold_flights.ipynb
-│   └── 06_metric_view.ipynb
-├── scripts/
-│   └── download_bts_ontime.py
-├── genie/
-│   └── airline_flight_performance.geniespace.json
-├── dashboard/
-│   └── Aviation-Performance.lvdash.json
-└── docs/
-    ├── bronze_data_dictionary.md
-    ├── silver_data_dictionary.md
-    ├── gold_data_dictionary.md
-    └── design_decisions.md
 
+```
+airline-data-lakehouse/
+├── .github/workflows/deploy.yml        CI/CD: validate and deploy the bundle
+├── databricks.yml                      bundle: pipeline and job as code
+├── pipelines/airline_lakehouse_v2/
+│   ├── transformations/                bronze, silver, gold and check tables
+│   └── utilities/silver_helpers.py     conform functions and DQ check definitions
+├── notebooks/
+│   ├── 00_setup_v2                     schemas
+│   ├── 06_metric_view                  semantic layer
+│   ├── 07_perf_merge_experiment        MERGE pruning experiment
+│   ├── 08_governance                   access table, functions, gold_serving views
+│   └── archive_v1/                     original v1 notebooks (01 to 05)
+├── dashboard/                          AI/BI dashboard definition
+├── genie/                              Genie space configuration
+├── scripts/                            BTS download, Genie config update
+└── docs/                               design decisions, data dictionaries, governance,
+                                        performance log, images
 ```

@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="790" viewBox="0 0 1440 790" font-family="Segoe UI, Helvetica, Arial, sans-serif" xmlns:c2pa="http://c2pa.org/manifest">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+    <style>
+      .title { font-size: 22px; font-weight: 700; fill: #0f172a; }
+      .sub { font-size: 13px; fill: #475569; }
+      .h { font-size: 14px; font-weight: 700; fill: #0f172a; }
+      .t { font-size: 12.5px; fill: #1e293b; }
+      .m { font-size: 12px; fill: #475569; }
+      .code { font-size: 12px; font-family: Consolas, Menlo, monospace; fill: #0f172a; }
+      .line { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .dash { stroke: #475569; stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; marker-end: url(#arrow); }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1440" height="790" fill="#ffffff"/>
+
+  <text x="20" y="32" class="title">Airline Data Lakehouse: Architecture (v2)</text>
+  <text x="20" y="52" class="sub">Databricks Free Edition · Unity Catalog: airline_analytics · 148.5M flights (2004 to Sep 2026)</text>
+
+  <!-- ===== Sources ===== -->
+  <rect x="20" y="90" width="200" height="100" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="34" y="114" class="h">BTS TranStats</text>
+  <text x="34" y="136" class="t">Monthly on-time CSVs</text>
+  <text x="34" y="154" class="t">2009 to Sep 2026</text>
+  <text x="34" y="174" class="m">uploaded with Databricks CLI</text>
+
+  <rect x="20" y="230" width="200" height="80" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="34" y="254" class="h">UC Volume</text>
+  <text x="34" y="276" class="code">bronze.landing</text>
+  <text x="34" y="295" class="m">raw CSV landing zone</text>
+
+  <rect x="20" y="385" width="200" height="110" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="34" y="409" class="h">Databricks airlines dataset</text>
+  <text x="34" y="430" class="t">2004 to 2008 (static)</text>
+  <text x="34" y="452" class="code">dbfs:/databricks-datasets/</text>
+  <text x="34" y="468" class="code">  airlines/part-*</text>
+
+  <line x1="120" y1="190" x2="120" y2="228" class="line"/>
+
+  <!-- ===== Pipeline container ===== -->
+  <rect x="245" y="70" width="780" height="450" rx="12" fill="#f8fafc" stroke="#334155" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="262" y="94" class="h">Lakeflow Declarative Pipeline · airline_lakehouse_v2 (serverless)</text>
+
+  <!-- Bronze -->
+  <rect x="265" y="110" width="210" height="220" rx="8" fill="#fdf2e9" stroke="#b45309"/>
+  <text x="280" y="134" class="h" fill="#7c2d12">BRONZE</text>
+  <text x="280" y="156" class="code">bronze_v2.flights_recent</text>
+  <text x="280" y="180" class="t">Auto Loader (cloudFiles)</text>
+  <text x="280" y="200" class="t">reads only new files</text>
+  <text x="280" y="224" class="t">Schema evolution:</text>
+  <text x="280" y="242" class="t">addNewColumns</text>
+  <text x="280" y="266" class="t">_rescued_data safety column</text>
+  <text x="280" y="290" class="t">+ 3 lineage columns</text>
+  <text x="280" y="316" class="m">112.7M rows</text>
+
+  <!-- Silver -->
+  <rect x="495" y="110" width="250" height="390" rx="8" fill="#eef2f7" stroke="#475569"/>
+  <text x="510" y="134" class="h">SILVER</text>
+  <text x="510" y="158" class="t">Conform 2 source schemas</text>
+  <text x="510" y="176" class="m">(shared helper module)</text>
+  <text x="510" y="202" class="t">Expectations</text>
+  <text x="510" y="220" class="m">6 hard checks: expect_or_drop</text>
+  <text x="510" y="238" class="m">8 soft checks: expect (warn)</text>
+  <text x="510" y="264" class="t">AUTO CDC upsert by flight_key</text>
+  <text x="510" y="282" class="m">dedup, no duplicates on re-upload</text>
+  <text x="510" y="310" class="code">silver_v2.flights</text>
+  <text x="510" y="328" class="m">148.5M rows</text>
+  <text x="510" y="354" class="code">silver_v2.flights_quarantine</text>
+  <text x="510" y="372" class="m">failed rows + reason codes</text>
+  <rect x="508" y="390" width="224" height="96" rx="6" fill="#fef2f2" stroke="#b91c1c"/>
+  <text x="520" y="411" class="t" fill="#7f1d1d">Check: quarantine rate</text>
+  <text x="520" y="429" class="t" fill="#7f1d1d">at most 0.5% per source file</text>
+  <text x="520" y="451" class="m">expect_or_fail: the run fails</text>
+  <text x="520" y="469" class="m">and an alert email is sent</text>
+
+  <!-- Gold -->
+  <rect x="765" y="110" width="240" height="390" rx="8" fill="#fdf8e7" stroke="#a16207"/>
+  <text x="780" y="134" class="h" fill="#713f12">GOLD (materialized views)</text>
+  <text x="780" y="158" class="code">fct_flights</text>
+  <text x="780" y="176" class="m">148.5M rows, incremental refresh</text>
+  <text x="780" y="202" class="code">dim_date · dim_carrier</text>
+  <text x="780" y="220" class="code">dim_airport</text>
+  <text x="780" y="246" class="code">agg_daily_carrier_route_</text>
+  <text x="780" y="262" class="code">  performance</text>
+  <text x="780" y="284" class="code">agg_monthly_carrier_</text>
+  <text x="780" y="300" class="code">  performance</text>
+  <rect x="778" y="330" width="214" height="156" rx="6" fill="#fef2f2" stroke="#b91c1c"/>
+  <text x="790" y="351" class="t" fill="#7f1d1d">Checks (fail on violation)</text>
+  <text x="790" y="373" class="m">fact and aggregates</text>
+  <text x="790" y="389" class="m">reconcile with Silver</text>
+  <text x="790" y="411" class="m">every flight matches exactly</text>
+  <text x="790" y="427" class="m">one carrier and known airports</text>
+  <text x="790" y="449" class="m">no duplicate airport codes</text>
+  <text x="790" y="471" class="m">every date in dim_date</text>
+
+  <rect x="265" y="350" width="210" height="150" rx="8" fill="#fdf2e9" stroke="#b45309" stroke-dasharray="5 4"/>
+  <text x="280" y="372" class="code">bronze.flights_historical</text>
+  <text x="280" y="394" class="t">One-time load, 35.9M rows</text>
+  <text x="280" y="414" class="m">explicit schema, deduplicated,</text>
+  <text x="280" y="430" class="m">3 lineage columns</text>
+  <text x="280" y="454" class="m">built once by v1 notebook 01</text>
+  <text x="280" y="470" class="m">(archive_v1); not managed</text>
+  <text x="280" y="486" class="m">by the pipeline</text>
+
+  <!-- arrows inside pipeline -->
+  <line x1="220" y1="270" x2="263" y2="220" class="line"/>
+  <line x1="475" y1="220" x2="493" y2="220" class="line"/>
+  <line x1="220" y1="440" x2="263" y2="440" class="line"/>
+  <line x1="475" y1="440" x2="493" y2="440" class="line"/>
+    <line x1="745" y1="220" x2="763" y2="220" class="line"/>
+
+  <!-- ===== Governance / serving ===== -->
+  <rect x="1045" y="110" width="185" height="390" rx="8" fill="#ecfdf5" stroke="#047857"/>
+  <text x="1060" y="134" class="h" fill="#064e3b">GOVERNED SERVING</text>
+  <text x="1060" y="158" class="code">gold_serving.*</text>
+  <text x="1060" y="176" class="m">views over gold_v2</text>
+  <text x="1060" y="202" class="t">Row filter</text>
+  <text x="1060" y="220" class="m">partners see only</text>
+  <text x="1060" y="236" class="m">their own carrier</text>
+  <text x="1060" y="262" class="t">Column mask</text>
+  <text x="1060" y="280" class="m">tail_number shown as ****</text>
+  <text x="1060" y="306" class="t">Access table</text>
+  <text x="1060" y="324" class="code">governance.user_access</text>
+  <text x="1060" y="342" class="m">deny by default</text>
+  <text x="1060" y="370" class="t">Metric View</text>
+  <text x="1060" y="388" class="code">mv_carrier_route_</text>
+  <text x="1060" y="404" class="code">  performance</text>
+  <text x="1060" y="424" class="m">20 measures, semantic layer</text>
+
+  <line x1="1005" y1="220" x2="1043" y2="220" class="line"/>
+
+  <!-- ===== Consumers ===== -->
+  <rect x="1250" y="110" width="170" height="150" rx="8" fill="#eff6ff" stroke="#1d4ed8"/>
+  <text x="1265" y="134" class="h" fill="#1e3a8a">AI/BI Dashboard</text>
+  <text x="1265" y="158" class="t">3 pages</text>
+  <text x="1265" y="180" class="m">On-time overview</text>
+  <text x="1265" y="198" class="m">Carrier comparison</text>
+  <text x="1265" y="216" class="m">Route analysis</text>
+  <text x="1265" y="240" class="m">viewer's own permissions</text>
+
+  <rect x="1250" y="300" width="170" height="150" rx="8" fill="#eff6ff" stroke="#1d4ed8"/>
+  <text x="1265" y="324" class="h" fill="#1e3a8a">Genie space</text>
+  <text x="1265" y="348" class="t">Natural-language Q&amp;A</text>
+  <text x="1265" y="370" class="m">10 example queries</text>
+  <text x="1265" y="388" class="m">curated column</text>
+  <text x="1265" y="404" class="m">descriptions and synonyms</text>
+  <text x="1265" y="428" class="m">config kept in Git</text>
+
+  <line x1="1230" y1="185" x2="1248" y2="185" class="line"/>
+  <line x1="1230" y1="375" x2="1248" y2="375" class="line"/>
+
+  <!-- ===== Orchestration & CI/CD ===== -->
+  <rect x="10" y="550" width="1420" height="225" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="26" y="576" class="h">Orchestration and CI/CD</text>
+
+  <rect x="20" y="600" width="200" height="150" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="34" y="624" class="h">GitHub repo</text>
+  <text x="34" y="646" class="m">pipeline code, helpers,</text>
+  <text x="34" y="664" class="m">databricks.yml, dashboard</text>
+  <text x="34" y="682" class="m">and Genie config</text>
+  <text x="34" y="706" class="m">push to main</text>
+
+  <rect x="265" y="600" width="210" height="150" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="280" y="624" class="h">GitHub Actions</text>
+  <text x="280" y="646" class="code">bundle validate</text>
+  <text x="280" y="664" class="code">bundle deploy</text>
+  <text x="280" y="688" class="m">Databricks CLI pinned (1.30.0)</text>
+  <text x="280" y="706" class="m">token stored as repo secret</text>
+
+  <rect x="495" y="600" width="250" height="150" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="510" y="624" class="h">Declarative Automation Bundle</text>
+  <text x="510" y="646" class="code">databricks.yml</text>
+  <text x="510" y="670" class="m">pipeline and job defined as code</text>
+  <text x="510" y="688" class="m">existing resources bound,</text>
+  <text x="510" y="706" class="m">UI locked against edits</text>
+
+  <rect x="765" y="600" width="240" height="150" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="780" y="624" class="h">Lakeflow Job</text>
+  <text x="780" y="646" class="t">File arrival trigger</text>
+  <text x="780" y="664" class="code">bronze.landing</text>
+  <text x="780" y="688" class="m">runs the pipeline when a new</text>
+  <text x="780" y="706" class="m">CSV lands (about 3 min later)</text>
+  <text x="780" y="728" class="m">email on failure</text>
+
+  <line x1="220" y1="675" x2="263" y2="675" class="line"/>
+  <line x1="475" y1="675" x2="493" y2="675" class="line"/>
+  <line x1="745" y1="675" x2="763" y2="675" class="line"/>
+  <line x1="620" y1="600" x2="620" y2="522" class="dash"/>
+  <text x="628" y="585" class="m">deploys</text>
+  <line x1="885" y1="600" x2="885" y2="522" class="line"/>
+  <text x="893" y="585" class="m">triggers a run</text>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTo5MjViMDE0Yi1kOGJhLTQ2ODAtODdmNS0yY2JlMzlhNTI4MjIAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaDVmuCAVigTMQi35VYd8TnIAAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDo4YjRmYjM3NC0xYmNhLTQ0YzUtYWRjMC0wM2NjYzMzZmJhYTJscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNoeOXYiJoKICp8Ct1Orm8aLAAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFggkfOXrgn/PWQ2N5Hon6bbZTVQY7SVQB+iBeNUWMwEFQ+kZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaJwAXTj+jkdBZvqPKkHzVkEAAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYIB1WB1jZf3zO7cxXHmGDA/HoSCrqoIOJ2GMjEr5aVcGeZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GSvCZmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOjkyNWIwMTRiLWQ4YmEtNDY4MC04N2Y1LTJjYmUzOWE1MjgyMi9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOjhmNjc3Y2QwLWYyYmMtNDM5MS05OTY0LTA5MzQ0MGFiYWM5OXJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCCR85euCf89ZDY3keifpttlNVBjtJVAH6IF41RYzAQVD6JjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFggRIW7FqSemInnFXSI9gtDjLeOcJlr9V435sbIuKOzRT+iY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFggEh7LsyZL8hjXkwOIHXIZhOH4jNqDBJY1p/+7vy12NeV0Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQIuUpjiihgIgGxQYmd+7GevUP2jZ72bbmcphhpZzMK4WfrjwgH8up4TyNTItRQxKamafbEf5OrOkx2sBn/7RlDs=</c2pa:manifest></metadata></svg>
