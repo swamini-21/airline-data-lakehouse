@@ -3,7 +3,28 @@
     {
       "name": "92534643",
       "displayName": "mv_carrier_route_performance",
-      "asset_name": "airline_analytics.gold.mv_carrier_route_performance"
+      "asset_name": "airline_analytics.gold_serving.mv_carrier_route_performance"
+    },
+    {
+      "name": "4b24eb94",
+      "displayName": "agg_daily_carrier_route_performance",
+      "config": {
+        "version": "1.1",
+        "source": "airline_analytics.gold_serving.agg_daily_carrier_route_performance",
+        "dimensions": [
+          {
+            "expr": "source.*"
+          }
+        ],
+        "measures": [
+          {
+            "name": "count",
+            "expr": "COUNT(*)",
+            "comment": "Represents the total number of rows in the dataset. Use this measure to count all",
+            "displayName": "Count"
+          }
+        ]
+      }
     }
   ],
   "pages": [
