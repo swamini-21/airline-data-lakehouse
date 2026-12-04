@@ -26,3 +26,23 @@
 
 - Check: bronze 608,389 = silver 608,389 + quarantine 0; fct_flights 147,956,164 = 147,347,775 + 608,389
 - Observation: Silver upsert is the bottleneck (55% of runtime) → target for performance experiment #3
+
+## 3. MERGE file pruning on Silver (flight_key vs flight_date + flight_key)
+- Setup: shallow clones of a 147,347,775-row Silver copy (clustered by flight_date, origin);
+  same source each run: 608,389 rows (2026-08), all inserts
+- Metrics from DESCRIBE HISTORY operationMetrics
+
+| Run | Match condition | Cache | scanTimeMs | executionTimeMs |
+|---|---|---|---|---|
+| A  | flight_key               | cold | 13,695 | 17,811 |
+| A2 | flight_key               | warm |  4,273 |  6,624 |
+| B  | flight_date + flight_key | warm |  1,846 |  4,239 |
+| B2 | flight_date + flight_key | warm |  1,333 |  3,675 |
+
+- Result: warm-vs-warm, adding flight_date cut scan time ~2.5–3x via file pruning
+  on the clustering column. Small sample (1 warm A, 2 warm B).
+- Lesson: the cold run (A) overstated the gain; comparing A vs B directly would have claimed ~4x.
+- Decision: not applied yet. The saving (~2.5s) is small next to Silver's 1m 56s, and changing
+  AUTO CDC keys forces a full refresh. Apply at the next planned full refresh.
+- Finding: the MERGE itself is only ~4–7s of Silver's 1m 56s; the remaining time is in reading,
+  conforming, expectations and quarantine. Investigate next.
