@@ -14,7 +14,6 @@ resources:
       serverless: true
       channel: CURRENT
       continuous: false
-      development: false
       root_path: ./pipelines/airline_lakehouse_v2
       libraries:
         - glob:
