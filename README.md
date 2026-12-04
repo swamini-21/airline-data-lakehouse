@@ -85,8 +85,8 @@ Details and raw numbers: [`docs/performance_log.md`](docs/performance_log.md).
 
 Prerequisites: a Databricks workspace with Unity Catalog, the Databricks CLI (1.30.0) authenticated to it, and Python for the helper scripts.
 
-1. **Schemas:** run `notebooks/00_setup_v2` (creates `bronze_v2`, `silver_v2`, `gold_v2`).
-2. **Historical data (one time):** create the `bronze` schema and the `bronze.landing` volume, then run the **historical** cells of `notebooks/archive_v1/01_bronze_ingestion` to build `bronze.flights_historical`. Skip its BTS cells, which build the retired v1 table. See Known limitations.
+1. **Catalog, Bronze and historical data (one time):** run the setup and **historical** cells of `notebooks/archive_v1/01_bronze_ingestion`. They create the `airline_analytics` catalog, the `bronze` schema, the `bronze.landing` volume and `bronze.flights_historical`. Skip its BTS cells, which build the retired v1 table. See Known limitations.
+2. **v2 schemas:** run `notebooks/00_setup_v2` (creates `bronze_v2`, `silver_v2`, `gold_v2`).
 3. **BTS files:** download months with `scripts/download_bts_ontime.py`, unzip them, and upload the CSVs:
    `databricks fs cp <file>.csv dbfs:/Volumes/airline_analytics/bronze/landing/`
 4. **Pipeline and job:** `databricks bundle deploy` from the repo root, then run the pipeline once (later runs are triggered by new files).
