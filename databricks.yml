@@ -22,3 +22,23 @@ resources:
       environment:
         dependencies:
           - holidays
+  jobs:
+    airline_lakehouse_v2_job:
+      name: airline_lakehouse_v2_job
+      max_concurrent_runs: 1
+      performance_target: PERFORMANCE_OPTIMIZED
+      queue:
+        enabled: true
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+      trigger:
+        pause_status: UNPAUSED
+        file_arrival:
+          url: /Volumes/airline_analytics/bronze/landing/
+          min_time_between_triggers_seconds: 60
+          wait_after_last_change_seconds: 60
+      tasks:
+        - task_key: run_lakehouse_pipeline
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.airline_lakehouse_v2.id}
