@@ -1,0 +1,28 @@
+name: Deploy Databricks bundle
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "databricks.yml"
+      - "pipelines/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:        # lets you run it by hand from the Actions tab
+
+concurrency:
+  group: bundle-deploy      # never run two deploys at the same time
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@main
+      - name: Validate bundle
+        run: databricks bundle validate
+      - name: Deploy bundle
+        run: databricks bundle deploy
