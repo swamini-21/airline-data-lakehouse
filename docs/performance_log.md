@@ -46,3 +46,12 @@
   AUTO CDC keys forces a full refresh. Apply at the next planned full refresh.
 - Finding: the MERGE itself is only ~4–7s of Silver's 1m 56s; the remaining time is in reading,
   conforming, expectations and quarantine. Investigate next.
+
+## 5. Automated run via file arrival trigger (Lakeflow Job)
+- Job: airline_lakehouse_v2_job → pipeline task (airline_lakehouse_v2)
+- Trigger: file arrival on /Volumes/airline_analytics/bronze/landing/
+  (wait after last change: 60s; min time between triggers: 60s)
+- Test: uploaded 2026-09 BTS file (570,266 rows) at 8:49 pm → job started 8:52 pm (no manual action)
+- Run duration: 2m 15s, status succeeded
+- Check: bronze 570,266 = silver 570,266 + quarantine 0;
+  gold_serving.fct_flights 148,526,430 = 147,956,164 + 570,266
