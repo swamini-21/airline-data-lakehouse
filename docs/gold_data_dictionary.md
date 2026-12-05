@@ -1,10 +1,9 @@
 # Gold Layer Data Dictionary
 
-Schema reference for `airline_analytics.gold`. Six tables: one atomic-grain
-fact table, three dimensions, and two pre-aggregated summary tables at
+Schema reference for airline_analytics.gold_v2, built as materialized views by the Lakeflow pipeline. Dashboards, the Metric View and Genie read the same objects through governed views in airline_analytics.gold_serving (see governance.md). Six materialized views: one atomic-grain fact table, three dimensions, and two pre-aggregated summary tables at
 different grains. See `README.md` (Phase 3) for the design rationale and
 data quality findings behind these tables — this document covers schema
-and join mechanics only.
+and join mechanics only. Counts as of the September 2026 load.
 
 ---
 
@@ -21,8 +20,8 @@ flight to *both* `dim_carrier` rows, doubling those rows in any aggregate.
 Always join on:
 
 ```sql
-FROM gold.fct_flights f
-JOIN gold.dim_carrier c
+FROM gold_v2.fct_flights f
+JOIN gold_v2.dim_carrier c
   ON f.carrier_code = c.carrier_code
  AND f.flight_date BETWEEN c.effective_start AND c.effective_end
 ```
@@ -32,9 +31,9 @@ both "origin airport" and "destination airport." To get both names in one
 row, join it twice with different aliases:
 
 ```sql
-FROM gold.fct_flights f
-JOIN gold.dim_airport o ON f.origin = o.airport_code
-JOIN gold.dim_airport d ON f.dest   = d.airport_code
+FROM gold_v2.fct_flights f
+JOIN gold_v2.dim_airport o ON f.origin = o.airport_code
+JOIN gold_v2.dim_airport d ON f.dest   = d.airport_code
 -- o.city_name = origin city, d.city_name = destination city
 ```
 
@@ -43,10 +42,10 @@ JOIN gold.dim_airport d ON f.dest   = d.airport_code
 
 ---
 
-## `gold.fct_flights`
+## `gold_v2.fct_flights`
 
-**Grain:** one row per flight. **Rows:** 146,715,805. **Coverage:**
-2004–2026. Curated from `silver.flights` — DQ-internal columns dropped,
+**Grain:** one row per flight. **Rows:** 148,526,430. **Coverage:**
+2004–2026. Curated from `silver_v2.flights` — DQ-internal columns dropped,
 `_dq_warnings` array collapsed into two booleans, three derived columns
 added. This is the atomic-grain table intended for Genie and any ad hoc
 querying; use the aggregate tables below for high-volume dashboard tiles.
@@ -97,7 +96,7 @@ querying; use the aggregate tables below for high-volume dashboard tiles.
 | `data_source` | string | Which Bronze source the row came from (renamed from `_source_system`). |
 | `has_dq_warning` | boolean | True if any Silver-layer DQ warning was raised for this row. |
 | `air_time_unreliable` | boolean | True specifically for the JetBlue/Hawaiian/SkyWest `AIRTIME_ELAPSED_MISMATCH` cases documented in Phase 2 — treat `air_time_min` with caution when true. |
-| `_gold_processed_at` | timestamp | Pipeline timestamp when this row was written to Gold. |
+|
 | `route` | string | `origin` + `dest` concatenated, e.g. `"JFK-LAX"`. Engineered for grouping/filtering. |
 | `departure_time_block` | string | Scheduled-departure bucket: Early Morning / Morning / Afternoon / Evening / Night. Uses scheduled (not actual) time, so cancelled flights still get a value. |
 | `haul_length` | string | Distance bucket: Short-haul (<500mi) / Medium-haul (500–1500mi) / Long-haul (>1500mi). |
@@ -112,10 +111,10 @@ into the two booleans above).
 
 ---
 
-## `gold.dim_date`
+## `gold_v2.dim_date`
 
-**Grain:** one row per calendar day. **Rows:** 8,401. **Coverage:**
-2004-01-01 through 2026-12-31, generated (not derived from flight data),
+**Grain:** one row per calendar day. **Rows:** 9862. **Coverage:**
+2004-01-01 through 2030-12-31 , generated (not derived from flight data),
 so every calendar day exists whether or not flights occurred.
 
 | Column | Type | Description |
@@ -134,7 +133,7 @@ so every calendar day exists whether or not flights occurred.
 
 ---
 
-## `gold.dim_carrier`
+## `gold_v2.dim_carrier`
 
 **Grain:** one row per carrier code per effective date range. **Rows:**
 29 (28 carrier codes, one of which — `OH` — has two rows). **Time-bounded
@@ -165,10 +164,9 @@ Limitations).
 
 ---
 
-## `gold.dim_airport`
+## `gold_v2.dim_airport`
 
-**Grain:** one row per airport code. **Rows:** 426 (409 from BTS 2009+
-source metadata, 17 manually enriched). Role-playing dimension — see join
+**Grain:** one row per airport code. **Rows:** 429 (412 from BTS 2009+ metadata, 17 manually enriched). Role-playing dimension — see join
 pattern above.
 
 | Column | Type | Description |
@@ -178,14 +176,14 @@ pattern above.
 | `city_name` | string | City name. Casing normalized (`initcap`) to fix inconsistent casing found in the BTS source (e.g. `"CONCORD, NC"` vs `"Concord, NC"` both resolving to one row). Note: `initcap` can mis-capitalize names like McAllen → "Mcallen" — not corrected. |
 | `state_code` | string | 2-letter state code. |
 | `state_name` | string | Full state name. Casing normalized as above. |
-| `data_coverage` | string | `full_history` (metadata sourced from BTS 2009+ data) or `pre_2009_only` (metadata manually researched — the airport code appears only in 2004–2008 data and never recurs in 2009+). |
+| `data_coverage` | string | `bts_2009_onward` (metadata sourced from BTS 2009+ data) or `pre_2009_only` (metadata manually researched — the airport code appears only in 2004–2008 data and never recurs in 2009+). |
 
 ---
 
-## `gold.agg_daily_carrier_route_performance`
+## `gold_v2.agg_daily_carrier_route_performance`
 
 **Grain:** one row per `(flight_date, carrier_code, origin, dest)`. **Rows:**
-52,154,788. Pre-aggregated from `gold.fct_flights` for dashboard
+52,868,431. Pre-aggregated from `gold_v2.fct_flights` for dashboard
 performance — reconciles exactly against it on flight counts,
 cancellations, diversions, and delay-cause minute sums.
 
@@ -212,19 +210,19 @@ cancellations, diversions, and delay-cause minute sums.
 | `nas_delay_min` | bigint | Sum of NAS delay minutes. Coalesced to `0`. |
 | `security_delay_min` | bigint | Sum of security delay minutes. Coalesced to `0`. |
 | `late_aircraft_delay_min` | bigint | Sum of late-aircraft delay minutes. Coalesced to `0`. |
-| `_gold_processed_at` | timestamp | Pipeline timestamp when this row was written. |
+
 
 ---
 
-## `gold.agg_monthly_carrier_performance`
+## `gold_v2.agg_monthly_carrier_performance`
 
-**Grain:** one row per `(year, month, carrier_code)`. **Rows:** 4,421 (well
+**Grain:** one row per `(year, month, carrier_code)`. **Rows:** 4,457 (well
 under the ~7,700 theoretical maximum of 23 years × 12 months × 28 carrier
 codes, since not every carrier operated in every month — e.g. `VX` only
-spans 2012–2018). Built directly from `gold.fct_flights` (not from the
+spans 2012–2018). Built directly from `gold_v2.fct_flights` (not from the
 daily aggregate, to avoid averaging already-averaged delay columns).
 Intended for dashboard trend-line tiles that don't need route-level
-detail. Reconciles exactly against `gold.fct_flights` on flight counts and
+detail. Reconciles exactly against `gold_v2.fct_flights` on flight counts and
 delay-cause minute sums.
 
 | Column | Type | Description |
@@ -248,18 +246,18 @@ delay-cause minute sums.
 | `nas_delay_min` | bigint | Sum of NAS delay minutes. Coalesced to `0`. |
 | `security_delay_min` | bigint | Sum of security delay minutes. Coalesced to `0`. |
 | `late_aircraft_delay_min` | bigint | Sum of late-aircraft delay minutes. Coalesced to `0`. |
-| `_gold_processed_at` | timestamp | Pipeline timestamp when this row was written. |
 
 
-## `gold.mv_carrier_route_performance` (Metric View)
+
+## `gold_serving.mv_carrier_route_performance` (Metric View)
 
 **Type:** Unity Catalog Metric View (semantic layer), defined via
 `CREATE VIEW ... WITH METRICS LANGUAGE YAML`. **Source:**
-`gold.agg_daily_carrier_route_performance`. **Purpose:** built for Phase 4
+`gold_serving.agg_daily_carrier_route_performance`. **Purpose:** built for Phase 4
 AI/BI dashboards; designed so a future Genie space can query the same
 measure definitions without redefining KPIs from scratch.
 
-Joins `gold.dim_carrier` using the same time-bounded range join documented
+Joins `gold_serving.dim_carrier` using the same time-bounded range join documented
 above, so `carrier_name` (unlike raw `carrier_code`) correctly separates
 the two airlines that have shared the `OH` code.
 

@@ -1,17 +1,26 @@
 # Data Dictionary — Silver Layer
 
-`airline_analytics.silver.flights`
+`airline_analytics.silver_v2.flights`
 
 **Grain:** one row per scheduled flight leg.
-**Coverage:** 2004-01-01 → 2026-06-30 (2026 partial).
-**Rows:** 146,715,805.
+**Coverage:** 2004-01-01 → 2026-09-30 (2026 partial).
+**Rows:** 148,526,430 (as of the September 2026 load).
 **Clustering:** `CLUSTER BY (flight_date, origin)`.
+
+## How Silver is built (v2)
+
+- Built by the Lakeflow pipeline (`pipelines/airline_lakehouse_v2/transformations/silver_flights.py`), not written by notebooks. The conform functions and check definitions live in `pipelines/airline_lakehouse_v2/utilities/silver_helpers.py`.
+- **Hard checks** are pipeline expectations with `expect_or_drop`. Failing rows are dropped from Silver and written to `silver_v2.flights_quarantine` with reason codes in `_dq_errors`.
+- **Soft checks** are `expect` (warn only). Flagged rows stay in Silver, with their codes in `_dq_warnings`.
+- **Deduplication:** AUTO CDC upserts rows by `flight_key`, keeping the row with the latest `_ingestion_timestamp`. A file uploaded twice updates existing rows instead of duplicating them.
+- **Quarantine-rate alarm:** the run fails if any single source file has more than 0.5% of its rows quarantined (`silver_v2.dq_quarantine_rate_by_file`).
+- Source A (2004–2008) is static and read once (`once=True` flows). Source B is read incrementally: each run processes only rows from newly arrived files.
 
 Two source columns are listed for each field. `—` means the source has no equivalent.
 `derived` means the value is computed in `_add_derived()` rather than read from either source.
 
-Source A = `bronze.flights_historical` (ASA Data Expo, 2004–2008)
-Source B = `bronze.flights_recent` (BTS TranStats, 2009–2026)
+Source A = `bronze.flights_historical` (ASA Data Expo, 2004–2008, one-time load)
+Source B = `bronze_v2.flights_recent` (BTS TranStats, 2009 to Sep 2026, loaded incrementally by Auto Loader)
 
 ---
 
@@ -19,9 +28,9 @@ Source B = `bronze.flights_recent` (BTS TranStats, 2009–2026)
 
 | Column | Type | Source A | Source B | Notes |
 |---|---|---|---|---|
-| `flight_key` | STRING | derived | derived | SHA-256 of the natural key. Used for dedup; not a stable business key. |
-| `flight_date` | DATE | `make_date(Year, Month, DayofMonth)` | `FlightDate` | Source A has no date column; constructed from parts. |
-| `year` | INT | `Year` | `Year` | Predicate column for `replaceWhere` writes. |
+| `flight_key` | STRING | derived | derived | SHA-256 of the natural key. AUTO CDC upsert key; not a stable business key. |
+| `flight_date` | DATE | `make_date(Year, Month, DayofMonth)` | `FlightDate` | Source A has no date column; constructed from parts. Leading clustering column. |
+| `year` | INT | `Year` | `Year` | |
 | `quarter` | INT | derived | derived | `quarter(flight_date)`. Source A has no `Quarter`; derived on both for consistency. |
 | `month` | INT | `Month` | `Month` | |
 | `day_of_month` | INT | `DayofMonth` | `DayofMonth` | |
@@ -34,14 +43,14 @@ Source B = `bronze.flights_recent` (BTS TranStats, 2009–2026)
 | Column | Type | Source A | Source B | Notes |
 |---|---|---|---|---|
 | `carrier_code` | STRING | `UniqueCarrier` | `Reporting_Airline` | IATA-style code, uppercased. Not stable across 22 years — codes are reused and carriers merge. |
-| `tail_number` | STRING | `TailNum` | `Tail_Number` | Aircraft registration. Placeholder junk (`0`, `000000`, `UNKNOW`) and values under 3 chars mapped to NULL. |
+| `tail_number` | STRING | `TailNum` | `Tail_Number` | Aircraft registration. Placeholder junk (`0`, `000000`, `UNKNOW`) and values under 3 chars mapped to NULL. Masked as `****` for non-analysts in `gold_serving`. |
 | `flight_number` | STRING | `FlightNum` | `Flight_Number_Reporting_Airline` | STRING in A, INT in B; conformed to STRING. |
 | `origin` | STRING | `Origin` | `Origin` | 3-letter airport code, uppercased. |
 | `dest` | STRING | `Dest` | `Dest` | |
 
 City and state are deliberately **not** carried here — they are attributes of the airport,
-not the flight, and Source A does not supply them. They belong in a `silver.airports`
-reference table that both eras join to.
+not the flight, and Source A does not supply them. They live in the Gold dimension
+`dim_airport`, which both eras join to.
 
 ## Times
 
@@ -136,24 +145,31 @@ degrades to typed NULLs rather than failing the build.
 
 | Column | Type | Notes |
 |---|---|---|
-| `_source_system` | STRING | `asa_data_expo` (2004–2008) or `bts_transtats` (2009–2026). |
-| `_ingestion_timestamp` | TIMESTAMP | Carried from Bronze. Tie-breaker for dedup. |
-| `_silver_processed_at` | TIMESTAMP | Set at write time. |
+| `_source_system` | STRING | `asa_data_expo` (2004–2008) or `bts_transtats` (2009 onward). |
+| `_source_file` | STRING | Full path of the file the row was loaded from. Used for lineage and for the per-file quarantine-rate check. |
+| `_ingestion_timestamp` | TIMESTAMP | Carried from Bronze. AUTO CDC sequence column: the latest value wins for a given `flight_key`. |
+| `_silver_processed_at` | TIMESTAMP | Set when the row is processed. |
 | `_dq_warnings` | ARRAY&lt;STRING&gt; | Soft anomalies. Empty array (not NULL) when clean. |
 
-`silver.flights_quarantine` carries all 49 columns above plus:
+`silver_v2.flights_quarantine` carries all 50 columns above plus:
 
 | Column | Type | Notes |
 |---|---|---|
-| `_dq_errors` | ARRAY&lt;STRING&gt; | Hard failures. Currently empty — no row has ever been quarantined. |
+| `_dq_errors` | ARRAY&lt;STRING&gt; | Hard failures. 1 row as of the September 2026 load (see below). |
 
 ---
 
 ## Data quality reason codes
 
-### Hard failures → `silver.flights_quarantine`
+Each check is defined once, as a SQL failure condition, in `silver_helpers.py`. The same
+definition drives the pipeline expectation, the reason code, and the `_dq_warnings` array.
+A condition that evaluates to NULL does not raise a flag.
 
-Row cannot be dated, routed, or attributed. Zero occurrences across 146.7M rows.
+### Hard failures → `silver_v2.flights_quarantine`
+
+Row cannot be dated, routed, or attributed. **1 occurrence across 148.5M rows:** WN 935 on
+2012-07-12, `MISSING_SCHEDULED_DEPARTURE`. The source has a second, complete row for the same
+flight, which is kept in Silver.
 
 | Code | Condition |
 |---|---|
@@ -165,6 +181,8 @@ Row cannot be dated, routed, or attributed. Zero occurrences across 146.7M rows.
 | `INVALID_DISTANCE` | `distance_mi IS NULL OR distance_mi <= 0` |
 
 ### Soft warnings → `_dq_warnings` on the retained row
+
+Observed counts are from the data profiling done through June 2026.
 
 | Code | Condition | Observed |
 |---|---|---|
@@ -191,9 +209,9 @@ cannot see.
 
 **From Source B:** `DepDel15`, `ArrDel15` (same reason); `DepDelayMinutes`,
 `ArrDelayMinutes` (recomputed as `*_min_pos`); `Quarter` (derived); `OriginCityName`,
-`OriginState`, `DestCityName`, `DestState` (belong in `silver.airports`); plus ~70 further
+`OriginState`, `DestCityName`, `DestState` (belong in `dim_airport`); plus ~70 further
 BTS columns not carried into Silver — delay groupings, time blocks, diversion detail,
 airport sequence and city-market IDs, WAC codes, and the always-`1` `Flights` column.
 
 Bronze retains every source column, so anything dropped here can be recovered by extending
-the conform functions and re-running the affected years.
+the conform functions and running a full refresh of the Silver table in the pipeline.
