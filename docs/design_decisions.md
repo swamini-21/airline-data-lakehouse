@@ -4,6 +4,12 @@ Companion document to the main [README](../README.md). Every non-obvious
 design choice, data quality finding, and known limitation across all
 project phases lives here, organized by phase.
 
+Phases 1–5 describe the original notebook-based build (v1, data through June 2026).
+Phase 6 describes the upgrade to a Lakeflow pipeline with governance, orchestration and
+CI/CD (v2, current). Where a v1 decision was later replaced, it is marked
+**Superseded in v2**. Table names in Phases 1–5 (`silver.flights`, `gold.*`) are the v1
+names; the current objects live in `silver_v2`, `gold_v2` and `gold_serving`.
+
 ## Phase 1 - Bronze
 
 ### Why two sources instead of one continuous dataset
@@ -72,9 +78,11 @@ Without a conformance step, no single query can span 2004–2026. The Silver
 layer exists to produce one table - `airline_analytics.silver.flights` -
 that can.
 
-Reconciliation against Bronze is exact: 146,715,823 Bronze rows − 18
-duplicates − 0 quarantined = 146,715,805. Verified per year via
-`unexplained_gap = 0`.
+Reconciliation against Bronze is exact: 146,715,823 Bronze rows − 17
+duplicates − 1 quarantined = 146,715,805. Verified per year via
+`unexplained_gap = 0`. (An earlier version of this document said 18 duplicates
+and 0 quarantined; the v2 rebuild showed that one of the 18 removed rows was in fact
+a quarantined row. See "The quarantine table holds one row" below.)
 
 ### Design decisions
 
@@ -127,6 +135,9 @@ year's rows rather than appending. Any year can be re-run safely, and a
 build interrupted partway resumes by restarting the loop at the last year
 printed.
 
+**Superseded in v2:** Silver is built by the pipeline with an AUTO CDC upsert by
+`flight_key`, which is idempotent per row rather than per year (see Phase 6).
+
 Built pilot-first (2005 + 2019, one year from each source to exercise both
 code paths), validated, then backfilled the remaining 20 years. Full build:
 ~15 minutes of serverless compute for 146.7M rows.
@@ -156,7 +167,7 @@ restrict to carriers reporting throughout.
 
 **Air-time defects, 2004-2006**
 
-Root-cause analysis in `notebooks/03_silver_dq_investigation`. Two
+Root-cause analysis in `notebooks/archive_v1/04_silver_dq_investigation`. Two
 unrelated defects, both affecting `AirTime` only.
 
 *JetBlue and Hawaiian, 2004-2006* - uncorrected time-zone offsets. Air time
@@ -197,15 +208,19 @@ Consequence for Gold: any metric using `air_time_min` must exclude rows
 carrying `AIRTIME_ELAPSED_MISMATCH`, or 2004-2006 averages skew upward.
 `actual_elapsed_min`, taxi times and all delay fields are unaffected.
 
-**The quarantine table is empty, and that is the correct result**
+**The quarantine table holds one row, and that is the correct result**
 
-Zero hard failures across the full 146.7M-row build. Verified independently
-by running the same rules directly against Bronze for 2020-2021: zero
-failures across 10,683,751 rows.
+One hard failure across the full build: Southwest flight 935 on 2012-07-12 has
+two rows in the BTS source, one complete and one with no scheduled departure time
+(`MISSING_SCHEDULED_DEPARTURE`). The complete row is kept in Silver and the broken one
+is quarantined. This document originally reported zero hard failures; the v2 rebuild
+traced every row and found this one, and confirmed v1 had quarantined it too. Running
+the same rules directly against Bronze for 2020-2021 also returned zero failures across
+10,683,751 rows.
 
 Both sources are curated federal datasets, not scraped data. The hard rules
 are retained as guardrails against future ingestion faults rather than as
-remediation for observed problems. Every real defect in this dataset
+remediation for observed problems. Every substantive defect in this dataset
 surfaced through the soft-warning tier.
 
 **2020**
@@ -279,7 +294,9 @@ dashboard performance.
   `data_coverage = 'pre_2009_only'` so the gap stays visible rather than
   silently patched over.
 
-### Tables built and reconciled
+### Tables built and reconciled (v1 build, through June 2026)
+
+Current row counts are in the [Gold data dictionary](gold_data_dictionary.md).
 
 | Table | Grain | Rows |
 |---|---|---|
@@ -301,8 +318,9 @@ delay-cause minute sums.
 Three published dashboard pages consuming a Unity Catalog Metric View
 (`gold.mv_carrier_route_performance`) built on top of
 `agg_daily_carrier_route_performance`, rather than wiring dashboard tiles
-directly to Gold tables. See `docs/data_dictionary_gold.md` for the full
-measure/dimension reference.
+directly to Gold tables. See [`gold_data_dictionary.md`](gold_data_dictionary.md) for the full
+measure/dimension reference. In v2 the Metric View is
+`gold_serving.mv_carrier_route_performance`, reading the governed views.
 
 **Why a Metric View:** defining KPIs (on-time %, cancellation rate, etc.)
 once in a governed semantic layer means the dashboard and Genie read
@@ -348,8 +366,8 @@ aggregation logic independently.
 - Times are local, not UTC. Neither source supplies a timezone, so
   `scheduled_departure_local_ts` carries a misleading `+00:00` suffix. Use
   `crs_elapsed_min` for duration arithmetic.
-- 2026 is partial (January-June, 3,488,373 rows). Exclude from
-  year-over-year volume comparisons.
+- 2026 is partial (January-September, 5,298,998 rows as of the September 2026
+  load). Exclude from year-over-year volume comparisons.
 - Carrier codes are not stable identifiers across 22 years — codes are
   reused and carriers merge.
 - Carrier identity resolution depends on data only available 2009+.
@@ -368,7 +386,7 @@ aggregation logic independently.
 
 ## Phase 5 - Genie Agent
 
-Chosen for true parity with the Route Analysis dashboard page (same
+**Route ranking uses the dashboard's shrinkage formula.** Chosen for true parity with the Route Analysis dashboard page (same
 prior weight of 1000 flights, same global average of 0.8009) rather than
 a different, simpler rule that would produce different rankings than the
 dashboard shows for the same question, see Phase 4 for why the dashboard
@@ -384,13 +402,12 @@ and cancellation-rate trends over time (On-Time Performance Overview).
 
 
 **Configuration exported for version control.** The full Genie Agent
-definition - data sources, column configs, General Instructions, and all
-10 Examples - is exported via `databricks genie get-space <space-id>
+definition - data sources, table and column descriptions, synonyms, General
+Instructions, and all 10 Examples - is exported via `databricks genie get-space <space-id>
 --include-serialized-space` and committed as
-`genie/airline_flight_performance.geniespace.json`. Table and column
-descriptions are Unity Catalog metadata, not part of the Genie space
-definition itself, and are not captured in this file — they're documented
-in `docs/data_dictionary_gold.md` instead.
+`genie/airline_flight_performance.geniespace.json`. (An earlier version of this document
+said table and column descriptions were not captured in the export; they are, inside
+`column_configs`. That turned out to matter in v2 — see Phase 6.)
 
 ### Testing
 
@@ -452,3 +469,126 @@ limitations below for what this revealed.
 - **Carrier-code-reuse handling for pre-2009 data is inherited from
   Gold**, not something Genie or its instructions add - see Phase 3 and
   the corresponding Known limitation there.
+
+## Phase 6 - v2: Lakeflow pipeline, governance, orchestration and CI/CD
+
+### Purpose
+
+The v1 build proved the data model, but it ran as a sequence of notebooks: every
+refresh was a manual full rebuild, data-quality checks were cells a person had to read,
+and nothing controlled who could see what. v2 rebuilds the same model as a Lakeflow
+Declarative Pipeline that loads only new data, enforces quality automatically, serves
+data through governed views, runs itself when a file arrives, and is deployed as code.
+Measurements are in [`performance_log.md`](performance_log.md).
+
+### Design decisions
+
+**1. Build v2 next to v1, then switch over.**
+The pipeline writes to separate schemas (`bronze_v2`, `silver_v2`, `gold_v2`), so the v1
+dashboards and Genie kept working throughout. Each layer was reconciled against v1 before
+anything moved: Bronze matched exactly (110,841,156 rows, same columns and types), and
+Silver matched once the three new months were set aside (148,526,430 − 1,810,625 =
+146,715,805). Only then were the Metric View, dashboard and Genie repointed and the v1
+tables dropped.
+
+**2. Auto Loader for BTS, a one-time load for the historical source.**
+BTS gains a file every month, so Bronze uses Auto Loader: a checkpoint records which
+files were read and each run reads only new ones. `inferColumnTypes` keeps the v1 column
+types, and `schemaEvolutionMode = addNewColumns` absorbs future BTS columns. Values that
+don't fit the schema go to `_rescued_data`. Every BTS line ends with a trailing comma,
+which put an empty `_c109` value into `_rescued_data` for all 110.8M rows; that specific
+empty value is now cleared, so a non-NULL `_rescued_data` signals a real problem.
+The 2004–2008 source never changes, so it stays a one-time load outside the pipeline.
+Trade-off: the project can't yet be rebuilt from the bundle alone (see README, Known
+limitations).
+
+**3. Each check written once, as SQL.**
+Hard and soft checks are defined in `silver_helpers.py` as SQL failure conditions. The
+same text becomes the pipeline expectation (`expect_or_drop` / `expect`), the quarantine
+reason code, and the `_dq_warnings` entry, so the three can never disagree. A condition
+that evaluates to NULL is treated as a pass, matching v1 so results stayed comparable.
+
+**4. Quarantine-rate alarm measured per file.**
+`silver_v2.dq_quarantine_rate_by_file` fails the run if any source file has more than
+0.5% of its rows quarantined. A table-wide rate would be useless: an entirely broken
+month is about 630K rows, only ~0.4% of the table. The alarm was proven by temporarily
+lowering the limit below the one real quarantine rate (1.8 × 10⁻⁶) and confirming the run
+failed with the file and rate named in the error.
+
+**5. AUTO CDC replaces `row_number()` deduplication.**
+A window function over a whole year can't run on a stream. AUTO CDC upserts by
+`flight_key`, keeping the latest `_ingestion_timestamp`, so a file uploaded twice updates
+rows instead of duplicating them. Order changed slightly: v1 deduplicated before the
+checks, v2 checks first and deduplicates valid rows only. The WN 935 case shows the
+effect is the same. Mechanics learned the hard way: AUTO CDC with `once=True` needs a
+streaming source, while an append flow with `once=True` needs a batch source.
+
+**6. Gold as materialized views, without a processing timestamp.**
+v1's `_gold_processed_at = current_timestamp()` was removed. A non-deterministic column
+forces a materialized view to recompute fully on every refresh; without it, `fct_flights`
+(148.5M rows) and both aggregates refresh incrementally, which was confirmed in the
+pipeline UI. The small dimensions recompute fully, which costs seconds.
+
+**7. Reconciliation as run-failing checks.**
+The v1 "do the totals match" cells became check tables that fail the run: fact and
+aggregates reconcile with Silver; every flight date exists in `dim_date`; every airport
+exists in `dim_airport`; every carrier-date pair matches exactly one `dim_carrier` row; no
+airport code is duplicated. The first carrier check, written as one nested SQL query,
+reported 134,873 failures inside the pipeline while the same logic in a notebook found
+none. Rather than guess why, it was rewritten as a table that lists only the problem
+rows, which is both correct and easier to debug when it does fire.
+
+**8. `dim_date` extended to 2030.**
+v1 ended the calendar at 2026-12-31, so January 2027 flights would have had no date row.
+The `holidays` package is declared as a pipeline dependency.
+
+**9. Governance at the serving layer, not on the pipeline tables.**
+Native row filters and column masks were tested on a pipeline-owned table first. They
+work for queries, but they also apply to the pipeline's own reads, because the pipeline
+runs as its owner: with the owner set to "partner WN", a downstream table built from the
+filtered table saw 1 of 29 rows. Production setups avoid this by running the pipeline as a
+service principal; Free Edition has none. So the same filter and mask functions are
+applied in `gold_serving` views, and every consumer reads those. The dashboard is
+published with individual data permissions (credentials not embedded), so each viewer's
+own role applies. Details: [`governance.md`](governance.md).
+
+**10. File arrival trigger with a 60-second settle time.**
+A Lakeflow Job runs the pipeline when a file lands in `bronze.landing`. Monthly CSVs are
+about 270 MB, so the trigger waits 60 seconds after the last change to avoid reading a
+half-uploaded file. Observed latency from upload to run start: about 3 minutes. The job
+emails the owner on failure.
+
+**11. Bundle that adopts existing resources.**
+The pipeline and job were created in the UI first, then bound to the bundle
+(`databricks bundle deployment bind`) instead of being recreated, which avoided a second
+copy writing to the same tables and avoided a full refresh. Moving to the bundle also
+fixed a latent bug: the pipeline's root folder pointed at `transformations/`, which is why
+the helper module originally needed a hard-coded `sys.path` line.
+The dashboard and Genie space stay outside the bundle: binding the dashboard would have
+recreated it under the bundle folder with a new ID and deleted the Git-folder file, and a
+bundle-managed Genie space would be a second copy. GitHub Actions deploys on push to
+`main`, with the CLI pinned to the same version used locally.
+
+### Findings
+
+- **The real Silver bottleneck was hidden by the UI.** The Tables view reported Silver at
+  1m 56s; the query itself took 39.6s, and the rest was waiting for Bronze. Its profile
+  showed the AUTO CDC upsert scanning all 147M existing rows (4.74 GB) to check for
+  matches, because the key (`flight_key`, a hash) can't be used to skip files.
+- **Cold runs mislead.** In the MERGE experiment, the first run took 17.8s cold and 6.6s
+  warm with identical inputs. Comparing it with a warm run of the alternative would have
+  claimed a 4x speed-up; the fair warm-vs-warm gain was about 2.5–3x on scan time.
+- **New months bring new airports.** July to September 2026 added three airports with no
+  earlier history, including HEZ (Natchez, MS), first seen in July 2026. The duplicate-code
+  check and the airport reconciliation check both cover this automatically.
+- **Removing a table from Genie in the UI deletes its descriptions.** Swapping Genie's
+  tables from `gold` to `gold_serving` wiped every column description and synonym. They
+  were restored from the Git copy of the configuration with `databricks genie
+  update-space`, after correcting the table names and a few description errors.
+
+### Known limitations (v2)
+
+Listed in the README under "Known limitations and future work": historical Bronze outside
+the pipeline, a planned AUTO CDC key change, a personal access token in CI/CD, governance
+tested with one user, the dashboard and Genie outside the bundle, a fixed ranking prior,
+and a cosmetic `parent_path` difference reported on every deploy.
